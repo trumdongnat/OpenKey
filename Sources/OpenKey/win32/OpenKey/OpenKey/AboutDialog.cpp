@@ -38,9 +38,10 @@ INT_PTR AboutDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPara
 		case IDBUTTON_OK:
 			AppDelegate::getInstance()->closeDialog(this);
 			break;
-		case IDC_BUTTON_CHECK_VERSION:
-			onUpdateButton();
-			break;
+		//update feature disabled
+		//case IDC_BUTTON_CHECK_VERSION:
+		//	onUpdateButton();
+		//	break;
 		}
 		break;
 	}

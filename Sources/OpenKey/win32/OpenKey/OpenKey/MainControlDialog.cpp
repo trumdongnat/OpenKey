@@ -241,9 +241,10 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
         case IDC_BUTTON_MACRO_TABLE:
             AppDelegate::getInstance()->onMacroTable();
             break;
-        case IDC_BUTTON_CHECK_UPDATE:
-            onUpdateButton();
-            break;
+        //update feature disabled
+        //case IDC_BUTTON_CHECK_UPDATE:
+        //    onUpdateButton();
+        //    break;
         case IDC_BUTTON_GO_SOURCE_CODE:
             ShellExecute(NULL, _T("open"), _T("https://github.com/tuyenvm/OpenKey"), NULL, NULL, SW_SHOWNORMAL);
             break;

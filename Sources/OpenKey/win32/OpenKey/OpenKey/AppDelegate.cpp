@@ -157,9 +157,10 @@ int AppDelegate::run(HINSTANCE hInstance) {
 		createMainDialog();
 	MessageBeep(MB_OK);
 
+	//update feature disabled: it checks the upstream repository, not this fork
 	//check update (in background)
-	if (vCheckNewVersion)
-		checkUpdate();
+	//if (vCheckNewVersion)
+	//	checkUpdate();
 
 	//install hooks last, right before the message loop starts servicing them
 	OpenKeyManager::installHooks();
