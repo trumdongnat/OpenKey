@@ -32,6 +32,7 @@ static vector<LPCTSTR> _tableCode = {
 
 extern void OpenKeyInit();
 extern void OpenKeyFree();
+extern void OpenKeyInstallHooks();
 extern void resetKeyboardHooks();
 
 unsigned short  OpenKeyManager::_lastKeyCode = 0;
@@ -46,6 +47,10 @@ vector<LPCTSTR>& OpenKeyManager::getTableCode() {
 
 void OpenKeyManager::initEngine() {
 	OpenKeyInit();
+}
+
+void OpenKeyManager::installHooks() {
+	OpenKeyInstallHooks();
 }
 
 void OpenKeyManager::freeEngine() {

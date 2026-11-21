@@ -84,6 +84,19 @@ void OpenKeyFree() {
 	UnhookWinEvent(hSystemEvent);
 }
 
+//Install the low level hooks. Call this right before the message loop starts:
+//low level hooks are serviced by this thread's message loop, so any blocking
+//work done after installing them delays every key press system-wide.
+void OpenKeyInstallHooks() {
+	HINSTANCE hInstance = GetModuleHandle(NULL);
+	if (!hKeyboardHook)
+		hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookProcess, hInstance, 0);
+	if (!hMouseHook)
+		hMouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProcess, hInstance, 0);
+	if (!hSystemEvent)
+		hSystemEvent = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, winEventProcCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+}
+
 void resetKeyboardHooks() {
 	// Unhook existing hooks
 	if (hKeyboardHook) {
@@ -120,10 +133,7 @@ void resetKeyboardHooks() {
 	if (GetKeyState(VK_SCROLL) < 0) _flag |= MASK_SCROLL;
 
 	//re-init hook
-	HINSTANCE hInstance = GetModuleHandle(NULL);
-	hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookProcess, hInstance, 0);
-	hMouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProcess, hInstance, 0);
-	hSystemEvent = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, winEventProcCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+	OpenKeyInstallHooks();
 }
 
 void OpenKeyInit() {
@@ -219,11 +229,8 @@ void OpenKeyInit() {
 	//Load blacklist applications
 	BlacklistDialog::loadBlacklistApps();
 
-	//init hook
-	HINSTANCE hInstance = GetModuleHandle(NULL);
-	hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookProcess, hInstance, 0);
-	hMouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProcess, hInstance, 0);
-	hSystemEvent = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, winEventProcCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+	//hooks are installed later by OpenKeyInstallHooks(), once the main window
+	//exists and the message loop is about to run
 }
 
 void saveSmartSwitchKeyData() {

@@ -16,6 +16,8 @@ redistribute your new version, it MUST be open source.
 
 #define WM_TRAYMESSAGE (WM_USER + 1)
 #define TRAY_ICONUID 100
+#define TRAY_RETRY_TIMER_ID 1
+#define TRAY_ADD_MAX_RETRIES 30 //retry every 2 seconds, up to 1 minute
 
 #define POPUP_VIET_ON_OFF 900
 #define POPUP_SPELLING 901
@@ -51,6 +53,7 @@ static HMENU popupMenu;
 static HMENU otherCode;
 
 static NOTIFYICONDATA nid;
+static int trayAddRetryCount = 0;
 
 map<UINT, LPCTSTR> menuData = {
 	{POPUP_VIET_ON_OFF, _T("Bật Tiếng Việt")},
@@ -104,6 +107,20 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 		SystemTrayHelper::showBalloonNotification(title, msg, NIIF_WARNING);
 		break;
 	}
+	case WM_OPENKEY_UPDATE_AVAILABLE: {
+		string* newVersion = (string*)wParam;
+		if (newVersion) {
+			AppDelegate::getInstance()->showUpdateAvailable(*newVersion);
+			delete newVersion;
+		}
+		break;
+	}
+	case WM_TIMER:
+		if (wParam == TRAY_RETRY_TIMER_ID) {
+			if (Shell_NotifyIcon(NIM_ADD, &nid) || ++trayAddRetryCount >= TRAY_ADD_MAX_RETRIES)
+				KillTimer(hWnd, TRAY_RETRY_TIMER_ID);
+		}
+		break;
 	case WM_OPENKEY_RESET_HOOKS:
 		OpenKeyManager::resetKeyboardHooks();
 		break;
@@ -341,6 +358,7 @@ static HINSTANCE ins;
 static int recreateCount = 0;
 
 void SystemTrayHelper::_createSystemTrayIcon(const HINSTANCE& hIns) {
+	ins = hIns;
 	HWND hWnd = createFakeWindow(ins);
 	
 	if (hWnd == NULL) { //Use timer to create
@@ -365,13 +383,11 @@ void SystemTrayHelper::_createSystemTrayIcon(const HINSTANCE& hIns) {
 	LoadString(ins, IDS_APP_TITLE, nid.szTip, 128);
 	nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
 
-	// Shell_NotifyIcon may fail if the system tray icon is not fully initialized
-	const int maxRetries = 5;
-	for (int attempt = 0; attempt < maxRetries; ++attempt) {
-		if (Shell_NotifyIcon(NIM_ADD, &nid)) {
-			break;
-		}
-		Sleep(1000);
+	// Shell_NotifyIcon may fail if the taskbar is not ready yet (e.g. right after logon).
+	// Retry with a timer instead of Sleep() so the main thread is never blocked.
+	if (!Shell_NotifyIcon(NIM_ADD, &nid)) {
+		trayAddRetryCount = 0;
+		SetTimer(hWnd, TRAY_RETRY_TIMER_ID, 2000, NULL);
 	}
 }
 

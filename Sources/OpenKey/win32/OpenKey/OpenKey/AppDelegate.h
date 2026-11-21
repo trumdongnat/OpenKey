@@ -28,6 +28,9 @@ private:
 	bool isDialogMsg(MSG &msg) const;
 	void checkUpdate();
 public:
+	void showUpdateAvailable(const string& newVersion);
+private:
+public:
 	AppDelegate();
 	static AppDelegate* getInstance();
 	int run(HINSTANCE hInstance);

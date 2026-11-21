@@ -13,6 +13,7 @@ redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "AppDelegate.h"
 #include "OpenKeyManager.h"
+#include <objbase.h>
 
 static AppDelegate* _instance;
 
@@ -62,9 +63,28 @@ bool AppDelegate::isDialogMsg(MSG & msg) const {
 		(blacklistDialog != NULL && IsDialogMessage(blacklistDialog->getHwnd(), &msg));
 }
 
-void AppDelegate::checkUpdate() {
+//Runs on a worker thread: the download must never block the main thread,
+//which also services the low level keyboard hook.
+static DWORD WINAPI checkUpdateThread(LPVOID) {
+	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 	string newVersion;
 	if (OpenKeyManager::checkUpdate(newVersion)) {
+		string* data = new string(newVersion);
+		if (!SystemTrayHelper::postToMain(WM_OPENKEY_UPDATE_AVAILABLE, (WPARAM)data))
+			delete data;
+	}
+	CoUninitialize();
+	return 0;
+}
+
+void AppDelegate::checkUpdate() {
+	HANDLE thread = CreateThread(NULL, 0, checkUpdateThread, NULL, 0, NULL);
+	if (thread)
+		CloseHandle(thread);
+}
+
+void AppDelegate::showUpdateAvailable(const string& newVersion) {
+	{
 		WCHAR msg[256];
 		wsprintf(msg,
 			TEXT("OpenKey Có phiên bản mới (%s), bạn có muốn cập nhật không?"),
@@ -108,7 +128,7 @@ int AppDelegate::run(HINSTANCE hInstance) {
 		return 0;
 	}
 
-	//init OpenKey Engine
+	//init OpenKey Engine (load settings, no hooks yet)
 	OpenKeyManager::initEngine();
 
 	//create system tray
@@ -120,9 +140,12 @@ int AppDelegate::run(HINSTANCE hInstance) {
 		createMainDialog();
 	MessageBeep(MB_OK);
 
-	//check update
+	//check update (in background)
 	if (vCheckNewVersion)
 		checkUpdate();
+
+	//install hooks last, right before the message loop starts servicing them
+	OpenKeyManager::installHooks();
 
 	MSG msg;
 	// Main message loop:
