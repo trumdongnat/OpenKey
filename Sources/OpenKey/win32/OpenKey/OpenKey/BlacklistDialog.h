@@ -52,7 +52,7 @@ private:
     void onSelectAppButton();
     void addAppToBlacklist(const string& appName);
     void removeAppFromBlacklist(const string& appName);
-    string getBlacklistFilePath();
+    wstring getBlacklistFilePath();
     
     // Helper function to check if a process has GUI windows
     bool hasGUIWindows(DWORD processId);

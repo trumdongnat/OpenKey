@@ -22,6 +22,11 @@ redistribute your new version, it MUST be open source.
 #include <string>
 #include <vector>
 
+//<cctype> functions are undefined for negative char values (UTF-8 bytes)
+static bool isSpaceChar(char c) { return isspace((unsigned char)c) != 0; }
+static char toUpperChar(char c) { return (char)toupper((unsigned char)c); }
+
+
 using namespace std;
 
 set<string> BlacklistDialog::s_blacklistApps;
@@ -110,16 +115,14 @@ void BlacklistDialog::fillData() {
 
 void BlacklistDialog::loadBlacklistFromFile() {
     blacklistApps.clear();
-    string filePath = getBlacklistFilePath();
-    
-    ifstream file(filePath);
+    ifstream file(getBlacklistFilePath().c_str());
     if (file.is_open()) {
         string line;
         while (getline(file, line)) {
             // Remove whitespace and convert to uppercase
-            line.erase(remove_if(line.begin(), line.end(), ::isspace), line.end());
+            line.erase(remove_if(line.begin(), line.end(), isSpaceChar), line.end());
             if (!line.empty()) {
-                transform(line.begin(), line.end(), line.begin(), ::toupper);
+                transform(line.begin(), line.end(), line.begin(), toUpperChar);
                 blacklistApps.insert(line);
             }
         }
@@ -131,9 +134,7 @@ void BlacklistDialog::loadBlacklistFromFile() {
 }
 
 void BlacklistDialog::saveBlacklistToFile() {
-    string filePath = getBlacklistFilePath();
-    
-    ofstream file(filePath);
+    ofstream file(getBlacklistFilePath().c_str());
     if (file.is_open()) {
         for (const string& app : blacklistApps) {
             file << app << endl;
@@ -145,26 +146,22 @@ void BlacklistDialog::saveBlacklistToFile() {
     s_blacklistApps = blacklistApps;
 }
 
-string BlacklistDialog::getBlacklistFilePath() {
+//blacklist.txt next to the executable. Kept as a wide string: a UTF-8 narrow
+//path passed to fstream is read as the ANSI code page by MSVC, so it fails when
+//the install folder contains Vietnamese (non-ASCII) characters.
+static wstring blacklistFilePath() {
     TCHAR exePath[MAX_PATH];
     GetModuleFileName(NULL, exePath, MAX_PATH);
-    
-    // Get directory path
     wstring pathStr = exePath;
-    size_t lastSlash = pathStr.find_last_of(L"\\");;
+    size_t lastSlash = pathStr.find_last_of(L'\\');
     if (lastSlash != wstring::npos) {
         pathStr = pathStr.substr(0, lastSlash + 1);
     }
-    pathStr += L"blacklist.txt";
-    
-    // Convert to string
-    string result;
-    int size_needed = WideCharToMultiByte(CP_UTF8, 0, pathStr.c_str(), -1, NULL, 0, NULL, NULL);
-    if (size_needed > 0) {
-        result.resize(size_needed - 1);
-        WideCharToMultiByte(CP_UTF8, 0, pathStr.c_str(), -1, &result[0], size_needed, NULL, NULL);
-    }
-    return result;
+    return pathStr + L"blacklist.txt";
+}
+
+wstring BlacklistDialog::getBlacklistFilePath() {
+    return blacklistFilePath();
 }
 
 void BlacklistDialog::populateRunningApps() {
@@ -190,7 +187,7 @@ void BlacklistDialog::populateRunningApps() {
                 WideCharToMultiByte(CP_UTF8, 0, pe32.szExeFile, -1, &exeName[0], size_needed, NULL, NULL);
             }
             
-            transform(exeName.begin(), exeName.end(), exeName.begin(), ::toupper);
+            transform(exeName.begin(), exeName.end(), exeName.begin(), toUpperChar);
             
             // Filter out system processes and check for GUI windows
             if (uniqueApps.find(exeName) == uniqueApps.end() && 
@@ -362,7 +359,7 @@ LRESULT CALLBACK BlacklistDialog::MouseHookProc(int nCode, WPARAM wParam, LPARAM
 
 void BlacklistDialog::addAppToBlacklist(const string& appName) {
     string upperAppName = appName;
-    transform(upperAppName.begin(), upperAppName.end(), upperAppName.begin(), ::toupper);
+    transform(upperAppName.begin(), upperAppName.end(), upperAppName.begin(), toUpperChar);
     
     if (blacklistApps.find(upperAppName) == blacklistApps.end()) {
         blacklistApps.insert(upperAppName);
@@ -376,7 +373,7 @@ void BlacklistDialog::addAppToBlacklist(const string& appName) {
 
 void BlacklistDialog::removeAppFromBlacklist(const string& appName) {
     string upperAppName = appName;
-    transform(upperAppName.begin(), upperAppName.end(), upperAppName.begin(), ::toupper);
+    transform(upperAppName.begin(), upperAppName.end(), upperAppName.begin(), toUpperChar);
     
     auto it = blacklistApps.find(upperAppName);
     if (it != blacklistApps.end()) {
@@ -408,7 +405,7 @@ INT_PTR BlacklistDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
                     GetWindowThreadProcessId(hWndUnderCursor, &processId);
                     
                     // Get process name
-                    HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, processId);
+                    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
                     if (hProcess) {
                         TCHAR processName[MAX_PATH];
                         DWORD size = MAX_PATH;
@@ -425,12 +422,10 @@ INT_PTR BlacklistDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
                     }
                 }
                 
+                // the timer is killed here, so the click can't trigger twice.
+                // Never busy-wait for the button release on this thread: it also
+                // services the low level mouse/keyboard hooks.
                 endWindowSelection();
-                
-                // Wait for button release to avoid multiple triggers
-                while (GetAsyncKeyState(VK_LBUTTON) & 0x8000) {
-                    Sleep(10);
-                }
             }
             // Check for ESC key or right mouse button to cancel
             else if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) {
@@ -468,41 +463,21 @@ INT_PTR BlacklistDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
 
 bool BlacklistDialog::isAppBlacklisted(const string& appName) {
     string upperAppName = appName;
-    transform(upperAppName.begin(), upperAppName.end(), upperAppName.begin(), ::toupper);
+    transform(upperAppName.begin(), upperAppName.end(), upperAppName.begin(), toUpperChar);
     return s_blacklistApps.find(upperAppName) != s_blacklistApps.end();
 }
 
 void BlacklistDialog::loadBlacklistApps() {
     s_blacklistApps.clear();
     
-    // Get blacklist file path
-    TCHAR exePath[MAX_PATH];
-    GetModuleFileName(NULL, exePath, MAX_PATH);
-    
-    // Get directory path
-    wstring pathStr = exePath;
-    size_t lastSlash = pathStr.find_last_of(L"\\");
-    if (lastSlash != wstring::npos) {
-        pathStr = pathStr.substr(0, lastSlash + 1);
-    }
-    pathStr += L"blacklist.txt";
-    
-    // Convert to string for file operations
-    string filePath;
-    int size_needed = WideCharToMultiByte(CP_UTF8, 0, pathStr.c_str(), -1, NULL, 0, NULL, NULL);
-    if (size_needed > 0) {
-        filePath.resize(size_needed - 1);
-        WideCharToMultiByte(CP_UTF8, 0, pathStr.c_str(), -1, &filePath[0], size_needed, NULL, NULL);
-    }
-    
-    ifstream file(filePath);
+    ifstream file(blacklistFilePath().c_str());
     if (file.is_open()) {
         string line;
         while (getline(file, line)) {
             // Remove whitespace and convert to uppercase
-            line.erase(remove_if(line.begin(), line.end(), ::isspace), line.end());
+            line.erase(remove_if(line.begin(), line.end(), isSpaceChar), line.end());
             if (!line.empty()) {
-                transform(line.begin(), line.end(), line.begin(), ::toupper);
+                transform(line.begin(), line.end(), line.begin(), toUpperChar);
                 s_blacklistApps.insert(line);
             }
         }
