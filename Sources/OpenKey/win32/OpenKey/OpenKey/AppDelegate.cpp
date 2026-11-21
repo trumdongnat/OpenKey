@@ -351,6 +351,11 @@ void AppDelegate::onOpenKeyAbout() {
 void AppDelegate::onOpenKeyExit() {
 	OpenKeyManager::freeEngine();
 	SystemTrayHelper::removeSystemTray();
+	//destroy the main window now, so a new instance started right after this
+	//(restart as admin, updater) doesn't find it and exit as a "second instance"
+	HWND mainWindow = SystemTrayHelper::getWindow();
+	if (mainWindow)
+		DestroyWindow(mainWindow);
 	PostQuitMessage(0);
 }
 

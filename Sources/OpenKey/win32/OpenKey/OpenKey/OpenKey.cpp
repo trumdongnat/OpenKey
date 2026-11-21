@@ -80,9 +80,12 @@ LRESULT CALLBACK mouseHookProcess(int nCode, WPARAM wParam, LPARAM lParam);
 VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, HWND hwnd, LONG idObject, LONG idChild, DWORD dwEventThread, DWORD dwmsEventTime);
 
 void OpenKeyFree() {
-	UnhookWindowsHookEx(hMouseHook);
-	UnhookWindowsHookEx(hKeyboardHook);
-	UnhookWinEvent(hSystemEvent);
+	if (hMouseHook) UnhookWindowsHookEx(hMouseHook);
+	if (hKeyboardHook) UnhookWindowsHookEx(hKeyboardHook);
+	if (hSystemEvent) UnhookWinEvent(hSystemEvent);
+	hMouseHook = NULL;
+	hKeyboardHook = NULL;
+	hSystemEvent = NULL;
 }
 
 static volatile DWORD _lastHookTick = 0; //last time any of our low level hooks was called
@@ -184,7 +187,11 @@ void OpenKeyInit() {
 	APP_GET_DATA(vUseGrayIcon, 0);
 	APP_GET_DATA(vShowOnStartUp, 1);
 	APP_GET_DATA(vRunWithWindows, 1);
-	OpenKeyHelper::registerRunOnStartup(vRunWithWindows);
+	//refresh the startup entry (the exe may have moved). When disabled there is
+	//nothing to do: it was removed when the option was turned off, so don't spawn
+	//schtasks.exe on every launch.
+	if (vRunWithWindows)
+		OpenKeyHelper::registerRunOnStartup(vRunWithWindows);
 	APP_GET_DATA(vUseSmartSwitchKey, 1);
 	APP_GET_DATA(vUpperCaseFirstChar, 0);
 	APP_GET_DATA(vAllowConsonantZFWJ, 0);

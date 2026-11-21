@@ -629,7 +629,9 @@ void MainControlDialog::requestRestartAsAdmin() {
             MB_ICONEXCLAMATION | MB_YESNO
         );
         if (msgboxID == IDYES) {
-            PostQuitMessage(0);
+            //release hooks, tray icon and the main window first, otherwise the new
+            //instance may see this one still running and quit immediately
+            AppDelegate::getInstance()->onOpenKeyExit();
             ShellExecute(0, L"runas", OpenKeyHelper::getFullPath().c_str(), 0, 0, SW_SHOWNORMAL);
         }
     }

@@ -92,6 +92,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 	case WM_DESTROY:
 		WTSUnRegisterSessionNotification(hWnd);
 		KillTimer(hWnd, HOOK_WATCHDOG_TIMER_ID);
+		KillTimer(hWnd, TRAY_RETRY_TIMER_ID);
+		if (nid.hWnd == hWnd)
+			nid.hWnd = NULL; //postToMain() falls back to direct calls from now on
 		break;
 	case WM_USER+2019:
 		AppDelegate::getInstance()->onControlPanel();
