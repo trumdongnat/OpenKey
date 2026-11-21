@@ -24,6 +24,8 @@ public:
 	static void freeEngine();
 	static void installHooks();
 	static void resetKeyboardHooks(); // Function to reset keyboard hooks
+	static void recoverHooks(); // resync state and reinstall hooks (unlock, resume)
+	static void checkHooks(); // reinstall hooks if Windows removed them
 
 	static bool checkUpdate(string& newVersion);
 

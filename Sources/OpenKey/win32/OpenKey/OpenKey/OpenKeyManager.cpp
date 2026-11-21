@@ -34,6 +34,8 @@ extern void OpenKeyInit();
 extern void OpenKeyFree();
 extern void OpenKeyInstallHooks();
 extern void resetKeyboardHooks();
+extern void OpenKeyCheckHooks();
+extern void OpenKeyRecoverHooks();
 
 unsigned short  OpenKeyManager::_lastKeyCode = 0;
 
@@ -59,6 +61,14 @@ void OpenKeyManager::freeEngine() {
 
 void OpenKeyManager::resetKeyboardHooks() {
 	::resetKeyboardHooks(); // Gọi global function thay vì gọi chính nó
+}
+
+void OpenKeyManager::recoverHooks() {
+	OpenKeyRecoverHooks();
+}
+
+void OpenKeyManager::checkHooks() {
+	OpenKeyCheckHooks();
 }
 
 bool OpenKeyManager::checkUpdate(string& newVersion) {

@@ -13,10 +13,14 @@ redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "SystemTrayHelper.h"
 #include "AppDelegate.h"
+#include <wtsapi32.h>
+#pragma comment(lib, "wtsapi32")
 
 #define WM_TRAYMESSAGE (WM_USER + 1)
 #define TRAY_ICONUID 100
 #define TRAY_RETRY_TIMER_ID 1
+#define HOOK_WATCHDOG_TIMER_ID 2
+#define HOOK_WATCHDOG_INTERVAL_MS 5000
 #define TRAY_ADD_MAX_RETRIES 30 //retry every 2 seconds, up to 1 minute
 
 #define POPUP_VIET_ON_OFF 900
@@ -82,6 +86,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 	switch (message) {
 	case WM_CREATE:
 		taskbarCreated = RegisterWindowMessage(_T("TaskbarCreated"));
+		WTSRegisterSessionNotification(hWnd, NOTIFY_FOR_THIS_SESSION);
+		SetTimer(hWnd, HOOK_WATCHDOG_TIMER_ID, HOOK_WATCHDOG_INTERVAL_MS, NULL);
+		break;
+	case WM_DESTROY:
+		WTSUnRegisterSessionNotification(hWnd);
+		KillTimer(hWnd, HOOK_WATCHDOG_TIMER_ID);
 		break;
 	case WM_USER+2019:
 		AppDelegate::getInstance()->onControlPanel();
@@ -119,8 +129,23 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 		if (wParam == TRAY_RETRY_TIMER_ID) {
 			if (Shell_NotifyIcon(NIM_ADD, &nid) || ++trayAddRetryCount >= TRAY_ADD_MAX_RETRIES)
 				KillTimer(hWnd, TRAY_RETRY_TIMER_ID);
+		} else if (wParam == HOOK_WATCHDOG_TIMER_ID) {
+			OpenKeyManager::checkHooks();
 		}
 		break;
+	case WM_WTSSESSION_CHANGE:
+		//after unlock / reconnect the modifier state we tracked is stale (key up events
+		//happened on the secure desktop) and the hooks may have been removed
+		if (wParam == WTS_SESSION_UNLOCK || wParam == WTS_SESSION_LOGON ||
+			wParam == WTS_CONSOLE_CONNECT || wParam == WTS_REMOTE_CONNECT) {
+			OpenKeyManager::recoverHooks();
+		}
+		break;
+	case WM_POWERBROADCAST:
+		if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+			OpenKeyManager::recoverHooks();
+		}
+		return TRUE;
 	case WM_OPENKEY_RESET_HOOKS:
 		OpenKeyManager::resetKeyboardHooks();
 		break;

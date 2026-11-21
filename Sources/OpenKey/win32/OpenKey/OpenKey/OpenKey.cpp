@@ -31,6 +31,7 @@ redistribute your new version, it MUST be open source.
 #define DYNA_DATA(macro, pos) (macro ? pData->macroData[pos] : pData->charData[pos])
 #define EMPTY_HOTKEY 0xFE0000FE
 #define IME_CHECK_TIMEOUT_MS 30
+#define HOOK_SILENCE_LIMIT_MS 3000
 
 static vector<string> _chromiumBrowser = {
 	"chrome.exe", "brave.exe", "msedge.exe"
@@ -84,11 +85,26 @@ void OpenKeyFree() {
 	UnhookWinEvent(hSystemEvent);
 }
 
+static volatile DWORD _lastHookTick = 0; //last time any of our low level hooks was called
+
+static Uint32 readPhysicalModifierFlags() {
+	Uint32 flag = 0;
+	if (GetAsyncKeyState(VK_LSHIFT) < 0 || GetAsyncKeyState(VK_RSHIFT) < 0) flag |= MASK_SHIFT;
+	if (GetAsyncKeyState(VK_LCONTROL) < 0 || GetAsyncKeyState(VK_RCONTROL) < 0) flag |= MASK_CONTROL;
+	if (GetAsyncKeyState(VK_LMENU) < 0 || GetAsyncKeyState(VK_RMENU) < 0) flag |= MASK_ALT;
+	if (GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0) flag |= MASK_WIN;
+	if (GetAsyncKeyState(VK_NUMLOCK) < 0) flag |= MASK_NUMLOCK;
+	if (GetKeyState(VK_CAPITAL) & 1) flag |= MASK_CAPITAL;
+	if (GetAsyncKeyState(VK_SCROLL) < 0) flag |= MASK_SCROLL;
+	return flag;
+}
+
 //Install the low level hooks. Call this right before the message loop starts:
 //low level hooks are serviced by this thread's message loop, so any blocking
 //work done after installing them delays every key press system-wide.
 void OpenKeyInstallHooks() {
 	HINSTANCE hInstance = GetModuleHandle(NULL);
+	_lastHookTick = GetTickCount();
 	if (!hKeyboardHook)
 		hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookProcess, hInstance, 0);
 	if (!hMouseHook)
@@ -97,7 +113,9 @@ void OpenKeyInstallHooks() {
 		hSystemEvent = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, winEventProcCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 }
 
-void resetKeyboardHooks() {
+//Unhook, resync the modifier state with the physical keyboard and hook again.
+//Used to recover after lock/unlock, resume, or when Windows removed our hooks.
+void OpenKeyRecoverHooks() {
 	// Unhook existing hooks
 	if (hKeyboardHook) {
 		UnhookWindowsHookEx(hKeyboardHook);
@@ -118,22 +136,34 @@ void resetKeyboardHooks() {
 	_hasJustUsedHotKey = false;
 	_keycode = 0;
 
-	// Reset blacklist language tracking
-	_languageBeforeBlacklist = -1;
-	_wasInBlacklistedApp = false;
-
-	//get key state
-	if (GetKeyState(VK_LSHIFT) < 0 || GetKeyState(VK_RSHIFT) < 0) _flag |= MASK_SHIFT;
-	if (GetKeyState(VK_LCONTROL) < 0 || GetKeyState(VK_RCONTROL) < 0) _flag |= MASK_CONTROL;
-	if (GetKeyState(VK_LMENU) < 0 || GetKeyState(VK_RMENU) < 0) _flag |= MASK_ALT;
-	// Don't check Win key state after unlock as it can be stuck/invalid
-	//if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) _flag |= MASK_WIN;
-	if (GetKeyState(VK_NUMLOCK) < 0) _flag |= MASK_NUMLOCK;
-	if (GetKeyState(VK_CAPITAL) == 1) _flag |= MASK_CAPITAL;
-	if (GetKeyState(VK_SCROLL) < 0) _flag |= MASK_SCROLL;
+	//get the real physical key state. GetKeyState() only reflects the messages this
+	//(background) thread has processed, so it is stale here, e.g. a Win key that was
+	//released on the lock screen still looks pressed.
+	_flag = readPhysicalModifierFlags();
 
 	//re-init hook
 	OpenKeyInstallHooks();
+}
+
+//Same as OpenKeyRecoverHooks, used when the user switches language manually
+void resetKeyboardHooks() {
+	// Reset blacklist language tracking
+	_languageBeforeBlacklist = -1;
+	_wasInBlacklistedApp = false;
+	OpenKeyRecoverHooks();
+}
+
+//Called periodically from the main window. Windows silently removes a low level
+//hook that once took too long (LowLevelHooksTimeout) and never tells the app.
+//If the system received input but our hooks haven't been called since, the hooks
+//are gone: install them again.
+void OpenKeyCheckHooks() {
+	LASTINPUTINFO lii = { sizeof(LASTINPUTINFO), 0 };
+	if (!GetLastInputInfo(&lii))
+		return;
+	if ((LONG)(lii.dwTime - _lastHookTick) > HOOK_SILENCE_LIMIT_MS) {
+		OpenKeyRecoverHooks();
+	}
 }
 
 void OpenKeyInit() {
@@ -605,6 +635,7 @@ static bool UnsetModifierMask(const Uint16& vkCode) {
 }
 
 LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
+	_lastHookTick = GetTickCount();
 	keyboardData = (KBDLLHOOKSTRUCT *)lParam;
 	//ignore my event
 	if (keyboardData->dwExtraInfo != 0) {
@@ -774,6 +805,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 LRESULT CALLBACK mouseHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
+	_lastHookTick = GetTickCount();
 	mouseData = (MSLLHOOKSTRUCT *)lParam;
 	switch (wParam) {
 	case WM_LBUTTONDOWN:
