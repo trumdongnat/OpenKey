@@ -83,6 +83,30 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 	case WM_USER+2019:
 		AppDelegate::getInstance()->onControlPanel();
 		break;
+	case WM_OPENKEY_LANGUAGE_CHANGED:
+		AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
+		break;
+	case WM_OPENKEY_SAVE_SMART_SWITCH:
+		saveSmartSwitchKeyData();
+		break;
+	case WM_OPENKEY_QUICK_CONVERT:
+		AppDelegate::getInstance()->onQuickConvert();
+		break;
+	case WM_OPENKEY_TABLE_CODE:
+		AppDelegate::getInstance()->onTableCode((int)wParam);
+		SystemTrayHelper::updateData();
+		break;
+	case WM_OPENKEY_BLACKLIST_BLOCKED: {
+		TCHAR title[256];
+		TCHAR msg[512];
+		LoadString(GetModuleHandle(NULL), IDS_BLACKLIST_NOTIFICATION_TITLE, title, sizeof(title) / sizeof(TCHAR));
+		LoadString(GetModuleHandle(NULL), IDS_BLACKLIST_SWITCH_BLOCKED_MSG, msg, sizeof(msg) / sizeof(TCHAR));
+		SystemTrayHelper::showBalloonNotification(title, msg, NIIF_WARNING);
+		break;
+	}
+	case WM_OPENKEY_RESET_HOOKS:
+		OpenKeyManager::resetKeyboardHooks();
+		break;
 	case WM_TRAYMESSAGE: {
 		if (lParam == WM_LBUTTONDBLCLK) {
 			AppDelegate::getInstance()->onControlPanel();
@@ -359,6 +383,14 @@ void CALLBACK SystemTrayHelper::WaitToCreateFakeWindow(HWND hwnd, UINT uMsg, UIN
 
 void SystemTrayHelper::createSystemTrayIcon(const HINSTANCE& hIns) {
 	_createSystemTrayIcon(hIns);
+}
+
+HWND SystemTrayHelper::getWindow() {
+	return nid.hWnd;
+}
+
+bool SystemTrayHelper::postToMain(UINT message, WPARAM wParam) {
+	return nid.hWnd != NULL && PostMessage(nid.hWnd, message, wParam, 0) != 0;
 }
 
 void SystemTrayHelper::removeSystemTray() {

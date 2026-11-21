@@ -231,6 +231,30 @@ void saveSmartSwitchKeyData() {
 	OpenKeyHelper::setRegBinary(_T("smartSwitchKey"), savedSmartSwitchKeyData.data(), (int)savedSmartSwitchKeyData.size());
 }
 
+//The helpers below are used from inside the keyboard hook / win event callback.
+//They post the slow part to the main window; if the window doesn't exist yet,
+//fall back to running it directly.
+static void deferLanguageChanged() {
+	if (!SystemTrayHelper::postToMain(WM_OPENKEY_LANGUAGE_CHANGED))
+		AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
+}
+
+static void deferSaveSmartSwitchKeyData() {
+	if (!SystemTrayHelper::postToMain(WM_OPENKEY_SAVE_SMART_SWITCH))
+		saveSmartSwitchKeyData();
+}
+
+static void deferQuickConvert() {
+	if (!SystemTrayHelper::postToMain(WM_OPENKEY_QUICK_CONVERT))
+		AppDelegate::getInstance()->onQuickConvert();
+}
+
+static void deferTableCode(int code) {
+	vCodeTable = code; //apply now so the next key uses the right table
+	if (!SystemTrayHelper::postToMain(WM_OPENKEY_TABLE_CODE, (WPARAM)code))
+		AppDelegate::getInstance()->onTableCode(code);
+}
+
 static void InsertKeyLength(const Uint8& len) {
 	_syncKey.push_back(len);
 }
@@ -465,14 +489,8 @@ void switchLanguage() {
 	if (vUseBlacklistApps && vLanguage == 0) { // Currently in English mode
 		string& exe = OpenKeyHelper::getFrontMostAppExecuteName();
 		if (BlacklistDialog::isAppBlacklisted(exe)) {
-			// Show balloon notification that switching to Vietnamese is not allowed
-			TCHAR title[256];
-			TCHAR message[512];
-			LoadString(GetModuleHandle(NULL), IDS_BLACKLIST_NOTIFICATION_TITLE, title, sizeof(title) / sizeof(TCHAR)); // IDS_BLACKLIST_NOTIFICATION_TITLE
-			LoadString(GetModuleHandle(NULL), IDS_BLACKLIST_SWITCH_BLOCKED_MSG, message, sizeof(message) / sizeof(TCHAR)); // Switch blocked message
-			
-			// Use balloon notification instead of MessageBox
-			SystemTrayHelper::showBalloonNotification(title, message, NIIF_WARNING);
+			// Show balloon notification (from the main loop) that switching to Vietnamese is not allowed
+			SystemTrayHelper::postToMain(WM_OPENKEY_BLACKLIST_BLOCKED);
 			return; // Don't switch language
 		}
 	}
@@ -491,13 +509,14 @@ void switchLanguage() {
 	if (HAS_BEEP(vSwitchKeyStatus))
 		MessageBeep(MB_OK);
 	
-	// Reset keyboard hooks to ensure hotkey detection works properly
-	resetKeyboardHooks();
-	
-	AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
+	// Reset keyboard hooks to ensure hotkey detection works properly.
+	// Never unhook/rehook from inside the hook callback itself: post it.
+	SystemTrayHelper::postToMain(WM_OPENKEY_RESET_HOOKS);
+
+	deferLanguageChanged();
 	if (vUseSmartSwitchKey) {
 		setAppInputMethodStatus(OpenKeyHelper::getFrontMostAppExecuteName(), vLanguage | (vCodeTable << 1));
-		saveSmartSwitchKeyData();
+		deferSaveSmartSwitchKeyData();
 	}
 	startNewSession();
 }
@@ -627,7 +646,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 				return -1;
 			}
 			if (GET_SWITCH_KEY(convertToolHotKey) == _keycode && checkHotKey(convertToolHotKey, GET_SWITCH_KEY(convertToolHotKey) != 0xFE)) {
-				AppDelegate::getInstance()->onQuickConvert();
+				deferQuickConvert();
 				_hasJustUsedHotKey = true;
 				_keycode = 0;
 				return -1;
@@ -644,7 +663,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 				_hasJustUsedHotKey = true;
 			}
 			if (checkHotKey(convertToolHotKey, GET_SWITCH_KEY(convertToolHotKey) != 0xFE)) {
-				AppDelegate::getInstance()->onQuickConvert();
+				deferQuickConvert();
 				_hasJustUsedHotKey = true;
 			}
 			//check temporarily turn off spell checking
@@ -797,7 +816,7 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 				// Switch to English mode if not already
 				if (vLanguage != 0) {
 					vLanguage = 0;
-					AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
+					deferLanguageChanged();
 				}
 			} else {
 				// Not in a blacklisted app
@@ -805,7 +824,7 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 					// We were in a blacklisted app before, now restore language
 					if (_languageBeforeBlacklist != -1 && _languageBeforeBlacklist != vLanguage) {
 						vLanguage = _languageBeforeBlacklist;
-						AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
+						deferLanguageChanged();
 					}
 					// Reset the saved state
 					_languageBeforeBlacklist = -1;
@@ -821,17 +840,17 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 			if (vUseSmartSwitchKey && (_languageTemp & 0x01) != vLanguage) {
 				if (_languageTemp != -1) {
 					vLanguage = _languageTemp;
-					AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
+					deferLanguageChanged();
 				} else {
-					saveSmartSwitchKeyData();
+					deferSaveSmartSwitchKeyData();
 				}
 			}
 			
 			if (vRememberCode && (_languageTemp >> 1) != vCodeTable) { //for remember table code feature
 				if (_languageTemp != -1) {
-					AppDelegate::getInstance()->onTableCode(_languageTemp >> 1);
+					deferTableCode(_languageTemp >> 1);
 				} else {
-					saveSmartSwitchKeyData();
+					deferSaveSmartSwitchKeyData();
 				}
 			}
 		}
