@@ -26,9 +26,11 @@ private:
 	BaseDialog* mainDialog = NULL, *aboutDialog = NULL, *macroDialog = NULL, *convertDialog = NULL, *blacklistDialog = NULL;
 private:
 	bool isDialogMsg(MSG &msg) const;
-	void checkUpdate();
 public:
+	//check for a new version on a worker thread; the result is posted back to the main window
+	void checkUpdate(bool manual = false);
 	void showUpdateAvailable(const string& newVersion);
+	void showUpdateLatest();
 private:
 public:
 	AppDelegate();

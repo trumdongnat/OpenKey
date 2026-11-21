@@ -65,22 +65,37 @@ bool AppDelegate::isDialogMsg(MSG & msg) const {
 
 //Runs on a worker thread: the download must never block the main thread,
 //which also services the low level keyboard hook.
-static DWORD WINAPI checkUpdateThread(LPVOID) {
+static volatile LONG _isCheckingUpdate = 0;
+
+static DWORD WINAPI checkUpdateThread(LPVOID param) {
+	const bool manual = param != NULL;
 	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 	string newVersion;
 	if (OpenKeyManager::checkUpdate(newVersion)) {
 		string* data = new string(newVersion);
 		if (!SystemTrayHelper::postToMain(WM_OPENKEY_UPDATE_AVAILABLE, (WPARAM)data))
 			delete data;
+	} else if (manual) {
+		SystemTrayHelper::postToMain(WM_OPENKEY_UPDATE_LATEST);
 	}
 	CoUninitialize();
+	InterlockedExchange(&_isCheckingUpdate, 0);
 	return 0;
 }
 
-void AppDelegate::checkUpdate() {
-	HANDLE thread = CreateThread(NULL, 0, checkUpdateThread, NULL, 0, NULL);
+void AppDelegate::checkUpdate(bool manual) {
+	//only one check at a time (e.g. the button clicked several times)
+	if (InterlockedCompareExchange(&_isCheckingUpdate, 1, 0) != 0)
+		return;
+	HANDLE thread = CreateThread(NULL, 0, checkUpdateThread, manual ? (LPVOID)1 : NULL, 0, NULL);
 	if (thread)
 		CloseHandle(thread);
+	else
+		InterlockedExchange(&_isCheckingUpdate, 0);
+}
+
+void AppDelegate::showUpdateLatest() {
+	MessageBox(0, _T("Bạn đang dùng phiên bản mới nhất!"), _T("OpenKey Update"), MB_OK);
 }
 
 void AppDelegate::showUpdateAvailable(const string& newVersion) {

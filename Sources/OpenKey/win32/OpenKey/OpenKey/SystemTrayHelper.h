@@ -24,6 +24,7 @@ redistribute your new version, it MUST be open source.
 #define WM_OPENKEY_BLACKLIST_BLOCKED	(WM_APP + 5)
 #define WM_OPENKEY_RESET_HOOKS			(WM_APP + 6)
 #define WM_OPENKEY_UPDATE_AVAILABLE		(WM_APP + 7) //wParam: new string (receiver deletes)
+#define WM_OPENKEY_UPDATE_LATEST		(WM_APP + 8) //manual check: already the latest version
 
 class SystemTrayHelper {
 private:

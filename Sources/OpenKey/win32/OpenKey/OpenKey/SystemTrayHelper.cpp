@@ -125,6 +125,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 		}
 		break;
 	}
+	case WM_OPENKEY_UPDATE_LATEST:
+		AppDelegate::getInstance()->showUpdateLatest();
+		break;
 	case WM_TIMER:
 		if (wParam == TRAY_RETRY_TIMER_ID) {
 			if (Shell_NotifyIcon(NIM_ADD, &nid) || ++trayAddRetryCount >= TRAY_ADD_MAX_RETRIES)
