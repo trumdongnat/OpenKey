@@ -164,6 +164,86 @@ wstring BlacklistDialog::getBlacklistFilePath() {
     return blacklistFilePath();
 }
 
+//full path of a process' exe, empty if it can't be queried
+static wstring getProcessImagePath(DWORD processId) {
+    wstring result;
+    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (hProcess) {
+        WCHAR path[MAX_PATH * 2];
+        DWORD size = (DWORD)(sizeof(path) / sizeof(WCHAR));
+        if (QueryFullProcessImageNameW(hProcess, 0, path, &size))
+            result.assign(path, size);
+        CloseHandle(hProcess);
+    }
+    return result;
+}
+
+//read a string from the exe's version resource ("FileDescription", "ProductName", ...)
+static wstring getVersionString(const vector<BYTE>& versionData, LPCWSTR name) {
+    struct LangCodePage { WORD language; WORD codePage; } *translations = NULL;
+    UINT translationsSize = 0;
+    vector<wstring> subBlocks;
+    WCHAR subBlock[64];
+    if (VerQueryValueW(versionData.data(), L"\\VarFileInfo\\Translation", (LPVOID*)&translations, &translationsSize)) {
+        for (UINT i = 0; i < translationsSize / sizeof(LangCodePage); i++) {
+            swprintf_s(subBlock, L"\\StringFileInfo\\%04x%04x\\%s", translations[i].language, translations[i].codePage, name);
+            subBlocks.push_back(subBlock);
+        }
+    }
+    //common fallbacks: English (US) Unicode / Western
+    swprintf_s(subBlock, L"\\StringFileInfo\\040904b0\\%s", name);
+    subBlocks.push_back(subBlock);
+    swprintf_s(subBlock, L"\\StringFileInfo\\040904e4\\%s", name);
+    subBlocks.push_back(subBlock);
+
+    for (const wstring& block : subBlocks) {
+        LPWSTR value = NULL;
+        UINT valueSize = 0;
+        if (VerQueryValueW(versionData.data(), block.c_str(), (LPVOID*)&value, &valueSize) && value && valueSize > 1) {
+            wstring text(value);
+            //trim spaces
+            size_t first = text.find_first_not_of(L" \t");
+            size_t last = text.find_last_not_of(L" \t");
+            if (first != wstring::npos)
+                return text.substr(first, last - first + 1);
+        }
+    }
+    return wstring();
+}
+
+//"App name (file.exe)", or just "file.exe" when the exe has no description
+static wstring describeApp(const wstring& fullPath, const wstring& exeName) {
+    wstring appName;
+    if (!fullPath.empty()) {
+        DWORD dummy = 0;
+        DWORD size = GetFileVersionInfoSizeW(fullPath.c_str(), &dummy);
+        if (size > 0) {
+            vector<BYTE> data(size);
+            if (GetFileVersionInfoW(fullPath.c_str(), 0, size, data.data())) {
+                appName = getVersionString(data, L"FileDescription");
+                if (appName.empty())
+                    appName = getVersionString(data, L"ProductName");
+            }
+        }
+    }
+    if (appName.empty() || _wcsicmp(appName.c_str(), exeName.c_str()) == 0)
+        return exeName;
+    return appName + L" (" + exeName + L")";
+}
+
+//"App name (file.exe)" -> "file.exe"; text without that form is returned as is
+static wstring extractExeName(const wstring& text) {
+    size_t close = text.find_last_not_of(L" \t");
+    if (close != wstring::npos && text[close] == L')') {
+        size_t open = text.find_last_of(L'(', close);
+        if (open != wstring::npos && close > open + 1)
+            return text.substr(open + 1, close - open - 1);
+    }
+    size_t first = text.find_first_not_of(L" \t");
+    size_t last = text.find_last_not_of(L" \t");
+    return first == wstring::npos ? wstring() : text.substr(first, last - first + 1);
+}
+
 void BlacklistDialog::populateRunningApps() {
     runningApps.clear();
     SendMessage(hComboRunningApps, CB_RESETCONTENT, 0, 0);
@@ -176,6 +256,7 @@ void BlacklistDialog::populateRunningApps() {
     PROCESSENTRY32 pe32;
     pe32.dwSize = sizeof(PROCESSENTRY32);
     
+    vector<wstring> displayItems;
     if (Process32First(hSnapshot, &pe32)) {
         set<string> uniqueApps;
         do {
@@ -204,22 +285,19 @@ void BlacklistDialog::populateRunningApps() {
                 
                 uniqueApps.insert(exeName);
                 runningApps.push_back(exeName);
+                displayItems.push_back(describeApp(getProcessImagePath(pe32.th32ProcessID), pe32.szExeFile));
             }
         } while (Process32Next(hSnapshot, &pe32));
     }
     
     CloseHandle(hSnapshot);
-    
-    // Sort and add to combo box
-    sort(runningApps.begin(), runningApps.end());
-    for (const string& app : runningApps) {
-        wstring wApp;
-        int size_needed = MultiByteToWideChar(CP_UTF8, 0, app.c_str(), -1, NULL, 0);
-        if (size_needed > 0) {
-            wApp.resize(size_needed - 1);
-            MultiByteToWideChar(CP_UTF8, 0, app.c_str(), -1, &wApp[0], size_needed);
-        }
-        SendMessage(hComboRunningApps, CB_ADDSTRING, 0, (LPARAM)wApp.c_str());
+
+    // Sort by the displayed text and add to combo box: "App name (file.exe)"
+    sort(displayItems.begin(), displayItems.end(), [](const wstring& a, const wstring& b) {
+        return _wcsicmp(a.c_str(), b.c_str()) < 0;
+    });
+    for (const wstring& item : displayItems) {
+        SendMessage(hComboRunningApps, CB_ADDSTRING, 0, (LPARAM)item.c_str());
     }
 }
 
@@ -245,15 +323,17 @@ void BlacklistDialog::populateBlacklistView() {
 }
 
 void BlacklistDialog::onAddButton() {
-    TCHAR buffer[256];
-    GetWindowText(hComboRunningApps, buffer, 256);
-    
+    TCHAR buffer[512];
+    GetWindowText(hComboRunningApps, buffer, 512);
+
+    // the combo shows "App name (file.exe)": only the exe name is blacklisted
+    wstring exeName = extractExeName(buffer);
     string appName;
-    if (wcslen(buffer) > 0) {
-        int size_needed = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, NULL, 0, NULL, NULL);
+    if (!exeName.empty()) {
+        int size_needed = WideCharToMultiByte(CP_UTF8, 0, exeName.c_str(), -1, NULL, 0, NULL, NULL);
         if (size_needed > 0) {
             appName.resize(size_needed - 1);
-            WideCharToMultiByte(CP_UTF8, 0, buffer, -1, &appName[0], size_needed, NULL, NULL);
+            WideCharToMultiByte(CP_UTF8, 0, exeName.c_str(), -1, &appName[0], size_needed, NULL, NULL);
         }
     }
     
@@ -304,8 +384,8 @@ void BlacklistDialog::onBrowseButton() {
         size_t lastSlash = fullPath.find_last_of(L"\\");
         wstring fileName = (lastSlash != wstring::npos) ? fullPath.substr(lastSlash + 1) : fullPath;
         
-        // Set to combo box
-        SetWindowText(hComboRunningApps, fileName.c_str());
+        // Set to combo box: "App name (file.exe)"
+        SetWindowText(hComboRunningApps, describeApp(fullPath, fileName).c_str());
     }
 }
 
@@ -415,8 +495,8 @@ INT_PTR BlacklistDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM l
                             size_t lastSlash = fullPath.find_last_of(L"\\");
                             wstring fileName = (lastSlash != wstring::npos) ? fullPath.substr(lastSlash + 1) : fullPath;
                             
-                            // Set to combo box
-                            SetWindowText(hComboRunningApps, fileName.c_str());
+                            // Set to combo box: "App name (file.exe)"
+                            SetWindowText(hComboRunningApps, describeApp(fullPath, fileName).c_str());
                         }
                         CloseHandle(hProcess);
                     }
