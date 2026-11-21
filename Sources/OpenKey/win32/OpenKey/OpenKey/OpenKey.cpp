@@ -30,6 +30,7 @@ redistribute your new version, it MUST be open source.
 #define OTHER_CONTROL_KEY (_flag & MASK_ALT) || (_flag & MASK_CONTROL)
 #define DYNA_DATA(macro, pos) (macro ? pData->macroData[pos] : pData->charData[pos])
 #define EMPTY_HOTKEY 0xFE0000FE
+#define IME_CHECK_TIMEOUT_MS 30
 
 static vector<string> _chromiumBrowser = {
 	"chrome.exe", "brave.exe", "msedge.exe"
@@ -322,11 +323,17 @@ static void SendKeyCode(Uint32 data) {
 	}
 }
 
+//Metro app workaround. Must be posted (async): a synchronous broadcast waits for
+//every top-level window, so a single hung window would freeze the keyboard hook.
+static void PostMetroBackspace() {
+	PostMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
+	PostMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
+}
+
 static void SendBackspace() {
 	SendInput(2, backspaceEvent, sizeof(INPUT));
 	if (vSupportMetroApp && OpenKeyHelper::getLastAppExecuteName().compare("ApplicationFrameHost.exe") == 0) {//Metro App
-		SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-		SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
+		PostMetroBackspace();
 	}
 	if (IS_DOUBLE_CODE(vCodeTable)) { //VNI or Unicode Compound
 		if (_syncKey.back() > 1) {
@@ -335,8 +342,7 @@ static void SendBackspace() {
 			}*/
 			SendInput(2, backspaceEvent, sizeof(INPUT));
 			if (vSupportMetroApp && OpenKeyHelper::getLastAppExecuteName().compare("ApplicationFrameHost.exe") == 0) {//Metro App
-				SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-				SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
+				PostMetroBackspace();
 			}
 		}
 		_syncKey.pop_back();
@@ -580,11 +586,15 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 	}
 	
 	//ignore if IME pad is open when typing Japanese/Chinese...
-	HWND hWnd = GetForegroundWindow();
-	HWND hIME = ImmGetDefaultIMEWnd(hWnd);
-	LRESULT isImeON = SendMessage(hIME, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0);
-	if (isImeON) {
-		return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+	//use a short timeout so a hung foreground app can never stall this hook
+	//(Windows silently removes low level hooks that take too long)
+	HWND hIME = ImmGetDefaultIMEWnd(GetForegroundWindow());
+	if (hIME) {
+		DWORD_PTR isImeON = 0;
+		if (SendMessageTimeout(hIME, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0,
+							   SMTO_ABORTIFHUNG | SMTO_BLOCK, IME_CHECK_TIMEOUT_MS, &isImeON) && isImeON) {
+			return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+		}
 	}
 	
 	//check modifier key
@@ -829,8 +839,7 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 		startNewSession();
 		
 		if (vSupportMetroApp && exe.compare("ApplicationFrameHost.exe") == 0) {//Metro App
-			SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-			SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
+			PostMetroBackspace();
 		}
 	}
 }
