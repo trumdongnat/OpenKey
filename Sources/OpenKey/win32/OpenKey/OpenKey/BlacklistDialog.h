@@ -16,6 +16,7 @@ redistribute your new version, it MUST be open source.
 #include <vector>
 #include <string>
 #include <set>
+#include <map>
 
 using namespace std;
 
@@ -31,6 +32,7 @@ private:
     
     set<string> blacklistApps;
     vector<string> runningApps;
+    map<string, wstring> appDisplayNames; //upper case exe name -> "App name (file.exe)"
     
     // Window selection variables
     bool isSelectingWindow;

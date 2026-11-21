@@ -235,9 +235,16 @@ static wstring describeApp(const wstring& fullPath, const wstring& exeName) {
 static wstring extractExeName(const wstring& text) {
     size_t close = text.find_last_not_of(L" \t");
     if (close != wstring::npos && text[close] == L')') {
-        size_t open = text.find_last_of(L'(', close);
-        if (open != wstring::npos && close > open + 1)
-            return text.substr(open + 1, close - open - 1);
+        //find the matching "(" (the exe name itself may contain parentheses)
+        int depth = 0;
+        for (size_t i = close + 1; i-- > 0;) {
+            if (text[i] == L')') depth++;
+            else if (text[i] == L'(' && --depth == 0) {
+                if (close > i + 1)
+                    return text.substr(i + 1, close - i - 1);
+                break;
+            }
+        }
     }
     size_t first = text.find_first_not_of(L" \t");
     size_t last = text.find_last_not_of(L" \t");
@@ -285,7 +292,9 @@ void BlacklistDialog::populateRunningApps() {
                 
                 uniqueApps.insert(exeName);
                 runningApps.push_back(exeName);
-                displayItems.push_back(describeApp(getProcessImagePath(pe32.th32ProcessID), pe32.szExeFile));
+                wstring display = describeApp(getProcessImagePath(pe32.th32ProcessID), pe32.szExeFile);
+                displayItems.push_back(display);
+                appDisplayNames[exeName] = display; //also used by the blacklist view
             }
         } while (Process32Next(hSnapshot, &pe32));
     }
@@ -317,6 +326,10 @@ void BlacklistDialog::populateBlacklistView() {
             wApp.resize(size_needed - 1);
             MultiByteToWideChar(CP_UTF8, 0, app.c_str(), -1, &wApp[0], size_needed);
         }
+        // show "App name (file.exe)" when the name is known (running or just added)
+        auto name = appDisplayNames.find(app);
+        if (name != appDisplayNames.end())
+            wApp = name->second;
         lvi.pszText = (LPWSTR)wApp.c_str();
         ListView_InsertItem(hListBlacklist, &lvi);
     }
@@ -338,6 +351,13 @@ void BlacklistDialog::onAddButton() {
     }
     
     if (!appName.empty()) {
+        // remember the displayed name (e.g. picked with Browse, not running)
+        wstring text = buffer;
+        if (text.find(L'(') != wstring::npos) {
+            string upperName = appName;
+            transform(upperName.begin(), upperName.end(), upperName.begin(), toUpperChar);
+            appDisplayNames[upperName] = text;
+        }
         addAppToBlacklist(appName);
     }
 }
@@ -345,15 +365,17 @@ void BlacklistDialog::onAddButton() {
 void BlacklistDialog::onRemoveButton() {
     int selectedItem = ListView_GetNextItem(hListBlacklist, -1, LVNI_SELECTED);
     if (selectedItem >= 0) {
-        TCHAR buffer[256];
-        ListView_GetItemText(hListBlacklist, selectedItem, 0, buffer, 256);
-        
+        TCHAR buffer[512];
+        ListView_GetItemText(hListBlacklist, selectedItem, 0, buffer, 512);
+
+        // the list may show "App name (file.exe)": remove by exe name
+        wstring exeName = extractExeName(buffer);
         string appName;
-        if (wcslen(buffer) > 0) {
-            int size_needed = WideCharToMultiByte(CP_UTF8, 0, buffer, -1, NULL, 0, NULL, NULL);
+        if (!exeName.empty()) {
+            int size_needed = WideCharToMultiByte(CP_UTF8, 0, exeName.c_str(), -1, NULL, 0, NULL, NULL);
             if (size_needed > 0) {
                 appName.resize(size_needed - 1);
-                WideCharToMultiByte(CP_UTF8, 0, buffer, -1, &appName[0], size_needed, NULL, NULL);
+                WideCharToMultiByte(CP_UTF8, 0, exeName.c_str(), -1, &appName[0], size_needed, NULL, NULL);
             }
         }
         
