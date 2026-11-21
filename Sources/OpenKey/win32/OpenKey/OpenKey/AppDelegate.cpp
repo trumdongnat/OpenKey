@@ -98,10 +98,12 @@ void AppDelegate::showUpdateAvailable(const string& newVersion) {
 		);
 		if (msgboxID == IDYES) {
 			//Call OpenKeyUpdate
-			WCHAR path[MAX_PATH];
-			GetCurrentDirectory(MAX_PATH, path);
-			wsprintf(path, TEXT("%s\\OpenKeyUpdate.exe"), path);
-			ShellExecute(0, L"", path, 0, 0, SW_SHOWNORMAL);
+			//OpenKeyUpdate.exe lives next to OpenKey.exe (the current directory
+			//is not necessarily the install folder, e.g. when run on startup)
+			wstring path = OpenKeyHelper::getFullPath();
+			size_t lastSlash = path.find_last_of(L'\\');
+			path = (lastSlash != wstring::npos ? path.substr(0, lastSlash + 1) : wstring()) + L"OpenKeyUpdate.exe";
+			ShellExecute(0, L"", path.c_str(), 0, 0, SW_SHOWNORMAL);
 			AppDelegate::getInstance()->onOpenKeyExit();
 		}
 

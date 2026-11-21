@@ -37,24 +37,28 @@ int CF_RTF = RegisterClipboardFormat(_T("Rich Text Format"));
 int CF_HTML = RegisterClipboardFormat(_T("HTML Format"));
 int CF_OPENKEY = RegisterClipboardFormat(_T("OpenKey Format"));
 
-void OpenKeyHelper::openKey() {
-	LONG nError = RegOpenKeyEx(HKEY_CURRENT_USER, sk, NULL, KEY_ALL_ACCESS, &hKey);
-	if (nError == ERROR_FILE_NOT_FOUND) 	{
-		nError = RegCreateKeyEx(HKEY_CURRENT_USER, sk, NULL, NULL, REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, NULL, &hKey, NULL);
-	}
-	if (nError) {
+bool OpenKeyHelper::openKey() {
+	//open or create the key with full access (creating it with KEY_CREATE_SUB_KEY
+	//only didn't allow writing values, so settings were lost on the first run)
+	LONG nError = RegCreateKeyEx(HKEY_CURRENT_USER, sk, NULL, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hKey, NULL);
+	if (nError != ERROR_SUCCESS) {
 		LOG(L"result %d\n", nError);
+		hKey = NULL;
+		return false;
 	}
+	return true;
 }
 
 void OpenKeyHelper::setRegInt(LPCTSTR key, const int & val) {
-	openKey();
+	if (!openKey())
+		return;
 	RegSetValueEx(hKey, key, 0, REG_DWORD, (LPBYTE)&val, sizeof(val));
 	RegCloseKey(hKey);
 }
 
 int OpenKeyHelper::getRegInt(LPCTSTR key, const int & defaultValue) {
-	openKey();
+	if (!openKey())
+		return defaultValue;
 	int val = defaultValue;
 	DWORD size = sizeof(val);
 	if (ERROR_SUCCESS != RegQueryValueEx(hKey, key, 0, 0, (LPBYTE)&val, &size)) {
@@ -65,25 +69,31 @@ int OpenKeyHelper::getRegInt(LPCTSTR key, const int & defaultValue) {
 }
 
 void OpenKeyHelper::setRegBinary(LPCTSTR key, const BYTE * pData, const int & size) {
-	openKey();
+	if (!openKey())
+		return;
 	RegSetValueEx(hKey, key, 0, REG_BINARY, pData, size);
 	RegCloseKey(hKey);
 }
 
 BYTE * OpenKeyHelper::getRegBinary(LPCTSTR key, DWORD& outSize) {
-	openKey();
+	outSize = 0;
 	if (_regData) {
 		delete[] _regData;
 		_regData = NULL;
 	}
+	if (!openKey())
+		return NULL;
+	//size is only reported when the read actually succeeded
 	DWORD size = 0;
-	RegQueryValueEx(hKey, key, 0, 0, 0, &size);
-	_regData = new BYTE[size];
-	if (ERROR_SUCCESS != RegQueryValueEx(hKey, key, 0, 0, _regData, &size)) {
-		delete[] _regData;
-		_regData = NULL;
+	if (ERROR_SUCCESS == RegQueryValueEx(hKey, key, 0, 0, 0, &size) && size > 0) {
+		_regData = new BYTE[size];
+		if (ERROR_SUCCESS == RegQueryValueEx(hKey, key, 0, 0, _regData, &size)) {
+			outSize = size;
+		} else {
+			delete[] _regData;
+			_regData = NULL;
+		}
 	}
-	outSize = size;
 	RegCloseKey(hKey);
 	return _regData;
 }
@@ -337,9 +347,13 @@ wstring OpenKeyHelper::getVersionString() {
 }
 
 wstring OpenKeyHelper::getContentOfUrl(LPCTSTR url){
-	WCHAR path[MAX_PATH];
-	GetTempPath2(MAX_PATH, path);
-	wsprintf(path, TEXT("%s\\_OpenKey.tempf"), path);
+	//GetTempPathW: GetTempPath2 needs Windows 11 / recent Windows 10 builds.
+	//Build the file name in a separate buffer: wsprintf source and destination must not overlap.
+	WCHAR tempDir[MAX_PATH];
+	WCHAR path[MAX_PATH + 32];
+	if (GetTempPathW(MAX_PATH, tempDir) == 0)
+		return L"";
+	wsprintf(path, TEXT("%s_OpenKey.tempf"), tempDir);
 	HRESULT res = URLDownloadToFile(NULL, url, path, 0, NULL);
 	
 	if (res == S_OK) {

@@ -881,7 +881,7 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 			vTempOffEngine(false);
 			if (vUseSmartSwitchKey && (_languageTemp & 0x01) != vLanguage) {
 				if (_languageTemp != -1) {
-					vLanguage = _languageTemp;
+					vLanguage = _languageTemp & 0x01; //bit 0 is language, the rest is code table
 					deferLanguageChanged();
 				} else {
 					deferSaveSmartSwitchKeyData();

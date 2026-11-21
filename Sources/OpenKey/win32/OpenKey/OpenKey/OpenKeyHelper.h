@@ -20,7 +20,7 @@ extern int CF_OPENKEY;
 
 class OpenKeyHelper {
 private:
-	static void openKey();
+	static bool openKey();
 public:
 	static void setRegInt(LPCTSTR key, const int& val);
 	static int getRegInt(LPCTSTR key, const int& defaultValue);
