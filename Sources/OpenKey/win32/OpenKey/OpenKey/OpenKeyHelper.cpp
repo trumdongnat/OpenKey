@@ -163,94 +163,113 @@ wstring OpenKeyHelper::getFullPath() {
 	return rs;
 }
 
+//Another app may hold the clipboard for a moment: retry briefly.
+static bool openClipboardRetry() {
+	for (int i = 0; i < 5; i++) {
+		if (OpenClipboard(nullptr))
+			return true;
+		Sleep(5);
+	}
+	return false;
+}
+
+//Copy a block of memory into a new movable global handle for SetClipboardData
+static HGLOBAL makeClipboardData(const void* data, size_t bytes) {
+	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+	if (!hMem)
+		return NULL;
+	void* p = GlobalLock(hMem);
+	if (!p) {
+		GlobalFree(hMem);
+		return NULL;
+	}
+	memcpy(p, data, bytes);
+	GlobalUnlock(hMem);
+	return hMem;
+}
+
+//Put data on the clipboard; on success the clipboard owns the memory
+static void setClipboardDataOwned(UINT type, const void* data, size_t bytes) {
+	HGLOBAL hMem = makeClipboardData(data, bytes);
+	if (hMem && !SetClipboardData(type, hMem))
+		GlobalFree(hMem);
+}
+
 wstring OpenKeyHelper::getClipboardText(const int& type) {
-	// Try opening the clipboard
-	if (!OpenClipboard(nullptr)) {
+	if (!openClipboardRetry()) {
 		return _T("");
 	}
-
-	// Get handle of clipboard object for ANSI text
+	wstring text;
 	HANDLE hData = GetClipboardData(type);
-	if (hData == nullptr) {
-		return _T("");
+	if (hData) {
+		wchar_t* pszText = static_cast<wchar_t*>(GlobalLock(hData));
+		if (pszText) {
+			text = pszText;
+			GlobalUnlock(hData);
+		}
 	}
-
-	// Lock the handle to get the actual text pointer
-	wchar_t * pszText = static_cast<wchar_t*>(GlobalLock(hData));
-	if (pszText == nullptr) {
-		return _T("");
-	}
-
-	// Save text in a string class instance
-	wstring text(pszText);
-	
-	// Release the lock
-	GlobalUnlock(hData);
-
-	// Release the clipboard
-	CloseClipboard();
-	
+	CloseClipboard(); //always release, otherwise every other app is locked out
 	return text;
 }
 
 void OpenKeyHelper::setClipboardText(LPCTSTR data, const int & len, const int& type) {
-	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len * sizeof(WCHAR));
-	memcpy(GlobalLock(hMem), data, len * sizeof(WCHAR));
-	GlobalUnlock(hMem);
-	OpenClipboard(0);
+	if (!openClipboardRetry())
+		return;
 	EmptyClipboard();
-	SetClipboardData(type, hMem);
+	setClipboardDataOwned(type, data, len * sizeof(WCHAR));
 	CloseClipboard();
 }
 
 bool OpenKeyHelper::quickConvert() {
 	//read data from clipboard
-	//support Unicode raw string, Rich Text Format and HTML
+	//support Unicode raw string and HTML
 
-	if (!OpenClipboard(nullptr)) {
+	if (!openClipboardRetry()) {
 		return false;
 	}
 
-	string dataHTML, dataRTF;
+	string dataHTML;
 	wstring dataUnicode;
+	bool hasHTML = false, hasUnicode = false;
 
-	char* pHTML = 0, pRTF = 0;
-	wchar_t* pUnicode = 0;
-
-	//HTML
+	//HTML (CF_HTML is UTF-8 text)
 	HANDLE hData = GetClipboardData(CF_HTML);
 	if (hData) {
-		pHTML = static_cast<char*>(GlobalLock(hData));
-		GlobalUnlock(hData);
-	}
-	if (pHTML) {
-		dataHTML = pHTML;
-		dataHTML = convertUtil(dataHTML);
+		char* pHTML = static_cast<char*>(GlobalLock(hData));
+		if (pHTML) {
+			dataHTML = pHTML; //copy while locked
+			GlobalUnlock(hData);
+			hasHTML = true;
+		}
 	}
 
 	//UNICODE
 	hData = GetClipboardData(CF_UNICODETEXT);
 	if (hData) {
-		pUnicode = static_cast<wchar_t*>(GlobalLock(hData));
-		GlobalUnlock(hData);
+		wchar_t* pUnicode = static_cast<wchar_t*>(GlobalLock(hData));
+		if (pUnicode) {
+			dataUnicode = pUnicode; //copy while locked
+			GlobalUnlock(hData);
+			hasUnicode = true;
+		}
 	}
-	if (pUnicode) {
-		dataUnicode = pUnicode;
+
+	if (!hasHTML && !hasUnicode) {
+		CloseClipboard();
+		return false;
+	}
+
+	if (hasHTML)
+		dataHTML = convertUtil(dataHTML);
+	if (hasUnicode)
 		dataUnicode = utf8ToWideString(convertUtil(wideStringToUtf8(dataUnicode)));
-	}
 
-	OpenClipboard(0);
+	//clipboard is still open: replace its content with the converted data only
 	EmptyClipboard();
-
-	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (int)(dataHTML.size() + 1) * sizeof(char));
-	memcpy(GlobalLock(hMem), dataHTML.c_str(), (int)(dataHTML.size() + 1) * sizeof(char));
-	GlobalUnlock(hMem);
-	SetClipboardData(CF_HTML, hMem);
-
-	hMem = GlobalAlloc(GMEM_MOVEABLE, (int)(dataUnicode.size() + 1) * sizeof(wchar_t));
-	memcpy(GlobalLock(hMem), dataUnicode.c_str(), (int)(dataUnicode.size() + 1) * sizeof(wchar_t));
-	GlobalUnlock(hMem);
-	SetClipboardData(CF_UNICODETEXT, hMem);
+	if (hasHTML)
+		setClipboardDataOwned(CF_HTML, dataHTML.c_str(), dataHTML.size() + 1);
+	if (hasUnicode)
+		setClipboardDataOwned(CF_UNICODETEXT, dataUnicode.c_str(), (dataUnicode.size() + 1) * sizeof(wchar_t));
 
 	CloseClipboard();
 	return true;
