@@ -28,13 +28,10 @@ static LPCTSTR _runOnStartupKeyPath = _T("Software\\Microsoft\\Windows\\CurrentV
 static TCHAR _executePath[MAX_PATH];
 static bool _hasGetPath = false;
 
-static DWORD _cacheProcessId = 0, _tempProcessId = 0;
-static HWND _tempWnd;
-static TCHAR _exePath[1024] = { 0 };
-static LPCTSTR _exeName = _exePath;
-static HANDLE _proc;
+static DWORD _cacheProcessId = 0;
 static string _exeNameUtf8 = "TheOpenKeyProject";
 static string _unknownProgram = "UnknownProgram";
+static string* _cachedAppName = &_exeNameUtf8; //result for _cacheProcessId
 
 int CF_RTF = RegisterClipboardFormat(_T("Rich Text Format"));
 int CF_HTML = RegisterClipboardFormat(_T("HTML Format"));
@@ -122,30 +119,45 @@ LPTSTR OpenKeyHelper::getExecutePath() {
 }
 
 string& OpenKeyHelper::getFrontMostAppExecuteName() {
-	_tempWnd = GetForegroundWindow();
-	GetWindowThreadProcessId(_tempWnd, &_tempProcessId);
-	if (_tempProcessId == _cacheProcessId) {
-		return _exeNameUtf8;
+	DWORD processId = 0;
+	GetWindowThreadProcessId(GetForegroundWindow(), &processId);
+	if (processId != 0 && processId == _cacheProcessId) {
+		return *_cachedAppName;
 	}
-	_cacheProcessId = _tempProcessId;
-	_proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, _tempProcessId);
-	GetProcessImageFileName((HMODULE)_proc, _exePath, 1024);
-	CloseHandle(_proc);
-	
-	if (wcscmp(_exePath, _T("")) == 0) {
+	_cacheProcessId = processId;
+
+	//PROCESS_QUERY_LIMITED_INFORMATION also works for elevated (admin) processes,
+	//PROCESS_QUERY_INFORMATION | PROCESS_VM_READ fails for them and the previous
+	//app name used to be returned instead.
+	WCHAR exePath[MAX_PATH * 2];
+	DWORD size = (DWORD)(sizeof(exePath) / sizeof(WCHAR));
+	BOOL ok = FALSE;
+	HANDLE proc = processId ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId) : NULL;
+	if (proc) {
+		ok = QueryFullProcessImageNameW(proc, 0, exePath, &size);
+		CloseHandle(proc);
+	}
+	if (!ok || size == 0) {
+		_cachedAppName = &_unknownProgram;
 		return _unknownProgram;
 	}
-	_exeName = _tcsrchr(_exePath, '\\') + 1;
-	if (wcscmp(_exeName, _T("OpenKey64.exe")) == 0 ||
-		wcscmp(_exeName, _T("OpenKey32.exe")) == 0 || 
-		wcscmp(_exeName, _T("explorer.exe")) == 0) {
+
+	LPCWSTR exeName = wcsrchr(exePath, L'\\');
+	exeName = exeName ? exeName + 1 : exePath;
+	if (_wcsicmp(exeName, L"OpenKey64.exe") == 0 ||
+		_wcsicmp(exeName, L"OpenKey32.exe") == 0 ||
+		_wcsicmp(exeName, L"explorer.exe") == 0) {
+		//keep the last real application
+		_cachedAppName = &_exeNameUtf8;
 		return _exeNameUtf8;
 	}
-	int size_needed = WideCharToMultiByte(CP_UTF8, 0, _exeName, (int)lstrlen(_exeName), NULL, 0, NULL, NULL);
-	std::string strTo(size_needed, 0);
-	WideCharToMultiByte(CP_UTF8, 0, _exeName, (int)lstrlen(_exeName), &strTo[0], size_needed, NULL, NULL);
-	_exeNameUtf8 = strTo;
-	//LOG(L"%s\n", utf8ToWideString(_exeNameUtf8).c_str());
+	//WideCharToMultiByte never throws (wstring_convert would on invalid UTF-16)
+	int nameLength = lstrlenW(exeName);
+	int sizeNeeded = WideCharToMultiByte(CP_UTF8, 0, exeName, nameLength, NULL, 0, NULL, NULL);
+	_exeNameUtf8.assign(sizeNeeded, 0);
+	if (sizeNeeded > 0)
+		WideCharToMultiByte(CP_UTF8, 0, exeName, nameLength, &_exeNameUtf8[0], sizeNeeded, NULL, NULL);
+	_cachedAppName = &_exeNameUtf8;
 	return _exeNameUtf8;
 }
 
