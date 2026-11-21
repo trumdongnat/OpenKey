@@ -79,21 +79,29 @@ static void convert(const string& str, vector<Uint32>& outData) {
  */
 void initMacroMap(const Byte* pData, const int& size) {
     macroMap.clear();
+    if (pData == NULL) return;
     Uint16 macroCount = 0;
     Uint32 cursor = 0;
-    if (size >= 2) {
+    const Uint32 dataSize = size > 0 ? (Uint32)size : 0;
+    if (dataSize >= 2) {
         memcpy(&macroCount, pData + cursor, 2);
         cursor+=2;
     }
     Uint8 macroTextSize;
     Uint16 macroContentSize;
+    //every read is bounds checked: truncated or corrupted saved data must
+    //not make the app read past the buffer (and crash on startup)
     for (int i = 0; i < macroCount; i++) {
+        if (cursor + 1 > dataSize) break;
         macroTextSize = pData[cursor++];
+        if (cursor + macroTextSize > dataSize) break;
         string macroText((char*)pData + cursor, macroTextSize);
         cursor += macroTextSize;
         
+        if (cursor + 2 > dataSize) break;
         memcpy(&macroContentSize, pData + cursor, 2);
         cursor+=2;
+        if (cursor + macroContentSize > dataSize) break;
         string macroContent((char*)pData + cursor, macroContentSize);
         cursor += macroContentSize;
         
@@ -110,11 +118,17 @@ void initMacroMap(const Byte* pData, const int& size) {
 }
 
 void getMacroSaveData(vector<Byte>& outData) {
-    Uint16 totalMacro = (Uint16)macroMap.size();
-    outData.push_back((Byte)totalMacro);
-    outData.push_back((Byte)(totalMacro>>8));
+    const size_t countPos = outData.size();
+    Uint16 totalMacro = 0;
+    outData.push_back(0);
+    outData.push_back(0);
     
     for (std::map<vector<Uint32>, MacroData>::iterator it = macroMap.begin(); it != macroMap.end(); ++it) {
+        //the text length is stored in 1 byte: a longer entry would corrupt all
+        //following data when loading, so it can't be saved
+        if (it->second.macroText.size() > 0xFF || totalMacro == 0xFFFF)
+            continue;
+        totalMacro++;
         outData.push_back((Byte)it->second.macroText.size());
         for (int j = 0; j < it->second.macroText.size(); j++) {
             outData.push_back(it->second.macroText[j]);
@@ -127,6 +141,8 @@ void getMacroSaveData(vector<Byte>& outData) {
             outData.push_back(it->second.macroContent[j]);
         }
     }
+    outData[countPos] = (Byte)totalMacro;
+    outData[countPos + 1] = (Byte)(totalMacro >> 8);
 }
 
 static bool modifyCaseUnicode(Uint32& code, const bool& isUpperCase=true) {

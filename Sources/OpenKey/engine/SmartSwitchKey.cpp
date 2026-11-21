@@ -21,14 +21,18 @@ void initSmartSwitchKey(const Byte* pData, const int& size) {
     if (pData == NULL) return;
     Uint16 count = 0;
     Uint32 cursor = 0;
-    if (size >= 2) {
+    const Uint32 dataSize = size > 0 ? (Uint32)size : 0;
+    if (dataSize >= 2) {
         memcpy(&count, pData + cursor, 2);
         cursor+=2;
     }
     Uint8 bundleIdSize;
     Uint8 value;
+    //bounds checked: corrupted saved data must not read past the buffer
     for (int i = 0; i < count; i++) {
+        if (cursor + 1 > dataSize) break;
         bundleIdSize = pData[cursor++];
+        if (cursor + bundleIdSize + 1 > dataSize) break;
         string bundleId((char*)pData + cursor, bundleIdSize);
         cursor += bundleIdSize;
         value = pData[cursor++];
@@ -38,17 +42,24 @@ void initSmartSwitchKey(const Byte* pData, const int& size) {
 
 void getSmartSwitchKeySaveData(vector<Byte>& outData) {
     outData.clear();
-    Uint16 count = (Uint16)_smartSwitchKeyData.size();
-    outData.push_back((Byte)count);
-    outData.push_back((Byte)(count>>8));
+    Uint16 count = 0;
+    outData.push_back(0);
+    outData.push_back(0);
     
     for (std::map<string, Int8>::iterator it = _smartSwitchKeyData.begin(); it != _smartSwitchKeyData.end(); ++it) {
+        //the name length is stored in 1 byte: skip longer names, they would
+        //corrupt all following data when loading
+        if (it->first.length() > 0xFF || count == 0xFFFF)
+            continue;
+        count++;
         outData.push_back((Byte)it->first.length());
         for (int j = 0; j < it->first.length(); j++) {
             outData.push_back(it->first[j]);
         }
         outData.push_back(it->second);
     }
+    outData[0] = (Byte)count;
+    outData[1] = (Byte)(count >> 8);
 }
 
 int getAppInputMethodStatus(const string& bundleId, const int& currentInputMethod) {
