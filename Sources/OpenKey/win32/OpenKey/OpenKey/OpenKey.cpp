@@ -32,6 +32,7 @@ redistribute your new version, it MUST be open source.
 #define EMPTY_HOTKEY 0xFE0000FE
 #define IME_CHECK_TIMEOUT_MS 30
 #define HOOK_SILENCE_LIMIT_MS 3000
+#define KEY_IDLE_RESYNC_MS 1000
 
 static vector<string> _chromiumBrowser = {
 	"chrome.exe", "brave.exe", "msedge.exe"
@@ -100,6 +101,25 @@ static Uint32 readPhysicalModifierFlags() {
 	if (GetKeyState(VK_CAPITAL) & 1) flag |= MASK_CAPITAL;
 	if (GetAsyncKeyState(VK_SCROLL) < 0) flag |= MASK_SCROLL;
 	return flag;
+}
+
+static DWORD _lastKeyboardTick = 0; //last time the keyboard hook was called
+
+//Windows does not call our keyboard hook while an elevated window (Task Manager,
+//an app run as admin, a UAC prompt...) or the secure desktop has focus. A modifier
+//released there never reaches us and stays "pressed" in _flag: every key is then
+//treated as a shortcut (no Vietnamese) and the switch hotkey never matches anymore.
+//Resync Shift/Ctrl/Alt/Win with the physical keyboard.
+//Inside the keyboard hook the async state of the key being processed is not updated
+//yet, so call this before applying the current event.
+static void resyncModifierFlags() {
+	const Uint32 mods = MASK_SHIFT | MASK_CONTROL | MASK_ALT | MASK_WIN;
+	Uint32 real = readPhysicalModifierFlags() & mods;
+	if ((_flag & mods) != real) {
+		_flag = (_flag & ~mods) | real;
+		_lastFlag = 0;
+		_hasJustUsedHotKey = false;
+	}
 }
 
 //Install the low level hooks. Call this right before the message loop starts:
@@ -651,20 +671,17 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 	if (keyboardData->dwExtraInfo != 0) {
 		return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
 	}
-	
-	//ignore if IME pad is open when typing Japanese/Chinese...
-	//use a short timeout so a hung foreground app can never stall this hook
-	//(Windows silently removes low level hooks that take too long)
-	HWND hIME = ImmGetDefaultIMEWnd(GetForegroundWindow());
-	if (hIME) {
-		DWORD_PTR isImeON = 0;
-		if (SendMessageTimeout(hIME, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0,
-							   SMTO_ABORTIFHUNG | SMTO_BLOCK, IME_CHECK_TIMEOUT_MS, &isImeON) && isImeON) {
-			return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
-		}
+
+	//after a pause the keyboard may have been used where we can't see it
+	//(elevated window, secure desktop): resync the modifiers first
+	DWORD now = GetTickCount();
+	if (now - _lastKeyboardTick > KEY_IDLE_RESYNC_MS) {
+		resyncModifierFlags();
 	}
-	
-	//check modifier key
+	_lastKeyboardTick = now;
+
+	//check modifier key. Always track it, even when the IME check below makes us
+	//ignore the key, otherwise a missed key up leaves the modifier stuck.
 	if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
 		//LOG(L"Key down: %d\n", keyboardData->vkCode);
 		SetModifierMask((Uint16)keyboardData->vkCode);
@@ -681,6 +698,18 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 	}
 	if (!_isFlagKey && wParam != WM_KEYUP && wParam != WM_SYSKEYUP)
 		_keycode = (Uint16)keyboardData->vkCode;
+
+	//ignore if IME pad is open when typing Japanese/Chinese...
+	//use a short timeout so a hung foreground app can never stall this hook
+	//(Windows silently removes low level hooks that take too long)
+	HWND hIME = ImmGetDefaultIMEWnd(GetForegroundWindow());
+	if (hIME) {
+		DWORD_PTR isImeON = 0;
+		if (SendMessageTimeout(hIME, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0,
+							   SMTO_ABORTIFHUNG | SMTO_BLOCK, IME_CHECK_TIMEOUT_MS, &isImeON) && isImeON) {
+			return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+		}
+	}
 
 	//switch language shortcut; convert hotkey
 	if ((wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) && !_isFlagKey && _keycode != 0) {
@@ -840,6 +869,10 @@ LRESULT CALLBACK mouseHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, HWND hwnd, LONG idObject, LONG idChild, DWORD dwEventThread, DWORD dwmsEventTime) {
+	//coming back from a window our keyboard hook can't see (e.g. Task Manager
+	//opened with Ctrl+Shift+Esc): the modifiers released there are stuck
+	resyncModifierFlags();
+
 	//smart switch key
 	if (vUseSmartSwitchKey || vRememberCode || vUseBlacklistApps) {
 		string& exe = OpenKeyHelper::getFrontMostAppExecuteName();
